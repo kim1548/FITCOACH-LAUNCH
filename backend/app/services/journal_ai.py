@@ -1,7 +1,7 @@
 """
 Journal용 AI 코멘트 생성 서비스.
 
-운동·식단 데이터를 모아 사람이 읽기 좋은 형태로 다듬은 뒤 Gemma 3:4b에게 던지고,
+운동·식단 데이터를 모아 사람이 읽기 좋은 형태로 다듬은 뒤 코칭 멘트를 만들고,
 받은 코멘트를 JournalEntry 테이블에 upsert 한다.
 
 `generate_and_save_ai_comment` 가 외부에서 호출되는 단일 진입점이다.
@@ -13,7 +13,6 @@ Journal용 AI 코멘트 생성 서비스.
 from datetime import date as date_t, datetime
 from typing import Optional
 
-import httpx
 from sqlalchemy.orm import Session
 
 from app.database import SessionLocal
@@ -21,11 +20,7 @@ from app.models.user import User
 from app.models.routine_log import RoutineLog
 from app.models.diet_log import DietLog
 from app.models.journal_entry import JournalEntry
-from app.services.claude_ai import claude_text
-
-
-OLLAMA_URL = "http://localhost:11434/api/generate"
-OLLAMA_MODEL = "gemma3:4b"
+from app.services.coach_text import generate_coach_text
 
 
 # ---------- 데이터 → 사람 읽기 좋은 텍스트 ----------
@@ -149,34 +144,6 @@ def build_journal_prompt(
     )
 
 
-# ---------- Gemma 호출 ----------
-
-def _call_gemma(prompt: str) -> Optional[str]:
-    """Ollama 로컬 서버에 동기 호출. 실패 시 None 반환 (백그라운드에선 조용히 실패)."""
-    try:
-        response = httpx.post(
-            OLLAMA_URL,
-            json={
-                "model": OLLAMA_MODEL,
-                "prompt": prompt,
-                "stream": False,
-                "options": {
-                    "temperature": 0.7,
-                    "num_predict": 200,
-                    "stop": ["\n\n"],
-                },
-            },
-            timeout=60.0,
-        )
-        response.raise_for_status()
-        raw = (response.json().get("response") or "").strip()
-        # Gemma가 가끔 끼워 넣는 잔재 제거
-        return raw.replace("**", "").replace("*", "").strip(' "\'') or None
-    except Exception as exc:
-        print(f"[journal_ai] Gemma 호출 실패: {exc}")
-        return None
-
-
 # ---------- 그날 데이터 조회 + upsert ----------
 
 def _fetch_day_data(
@@ -231,9 +198,8 @@ def generate_and_save_ai_comment(user_id: int, target_date: date_t) -> Optional[
 
     1. 그날의 운동·식단을 조회
     2. 데이터가 둘 다 비어있으면 아무 것도 안 함 (휴식 + 무기록 = 코멘트 의미 없음)
-    3. 프롬프트 만들어 Gemma 호출
+    3. 프롬프트 만들어 코멘트 생성 — 실패하면 CoachTextError
     4. 받은 결과를 JournalEntry 에 upsert
-    5. 실패해도 예외 던지지 않음 — 다음 트리거에서 재시도
     """
     db = SessionLocal()
     try:
@@ -244,10 +210,7 @@ def generate_and_save_ai_comment(user_id: int, target_date: date_t) -> Optional[
             return None
 
         prompt = build_journal_prompt(user, workouts, diets)
-        # Claude 우선, 실패 시 로컬 Ollama 폴백
-        comment = claude_text(prompt, max_tokens=300) or _call_gemma(prompt)
-        if comment is None:
-            return None
+        comment = generate_coach_text(prompt, max_tokens=300, local_max_tokens=200)
 
         _upsert_journal_entry(db, user_id, target_date, comment)
         return comment

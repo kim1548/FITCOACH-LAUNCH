@@ -7,6 +7,7 @@ from app.database import get_db
 from app.models.routine_log import RoutineLog
 from app.models.program_state import UserProgramState
 from app.models.user import User
+from app.services.coach_text import best_effort
 from app.services.journal_ai import generate_and_save_ai_comment
 from app.api.v1.endpoints.auth import get_current_user
 from pydantic import BaseModel
@@ -74,7 +75,7 @@ def create_routine_log(
     db.refresh(new_log)
 
     # 응답은 즉시 돌려보내고, 그날의 Journal AI 코멘트는 백그라운드에서 생성
-    background_tasks.add_task(generate_and_save_ai_comment, current_user.id, dt.date())
+    background_tasks.add_task(best_effort, generate_and_save_ai_comment, current_user.id, dt.date())
 
     return {"status": "success", "log_id": new_log.id}
 

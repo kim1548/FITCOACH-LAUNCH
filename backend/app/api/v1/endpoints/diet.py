@@ -15,7 +15,6 @@ from app.database import get_db
 from app.api.v1.endpoints.auth import get_current_user
 from app.models.user import User
 from app.models.diet_log import DietLog
-from app.services.journal_ai import generate_and_save_ai_comment
 import math
 
 router = APIRouter()

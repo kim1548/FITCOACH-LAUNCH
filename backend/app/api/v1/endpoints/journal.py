@@ -314,13 +314,10 @@ def regenerate_ai_comment(
 ):
     """
     백그라운드 생성이 실패했을 때 사용자가 직접 누르는 폴백.
-    동기 호출 — Gemma 응답을 기다린 뒤 결과를 그대로 돌려준다 (수 초 소요).
+    동기 호출 — 응답을 기다린 뒤 결과를 그대로 돌려준다 (수 초 소요).
     """
     target_date = _parse_iso_date(date)
     comment = generate_and_save_ai_comment(current_user.id, target_date)
     if comment is None:
-        raise HTTPException(
-            status_code=503,
-            detail="AI 코멘트 생성에 실패했습니다. (운동·식단 데이터가 없거나 Ollama 서버가 응답하지 않습니다.)",
-        )
+        raise HTTPException(status_code=400, detail="이 날짜에는 운동·식단 기록이 없어 코멘트를 만들 수 없습니다.")
     return {"ai_comment": comment, "ai_generated_at": datetime.now().isoformat()}
