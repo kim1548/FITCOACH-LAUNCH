@@ -191,13 +191,20 @@ _FORM_SCHEMA = {
 def claude_form_judge(
     exercise: str,
     angle_summary: str,
+    score_caps: Optional[dict] = None,
     keyframes: Optional[list] = None,
     media_type: str = "image/jpeg",
 ) -> dict:
     """폼체크 판정 — 관절 각도 요약 + 대표 프레임을 보고 5축 점수·피드백 생성.
 
+    score_caps: {축: 상한} — 센서가 오류를 감지한 축. 프롬프트에 알려 코멘트와 점수가 어긋나지
+    않게 하되, 실제 상한 적용은 호출자가 한다.
     반환: {"cat_scores": {축: 0~100}, "cat_details": {축: 코멘트}, "overall": 총평}
     """
+    cap_lines = "".join(
+        f"- {axis}: {cap}점 이하 (센서가 이 축의 오류를 감지함)\n" for axis, cap in (score_caps or {}).items()
+    )
+    caps_section = f"[점수 상한]\n{cap_lines}" if cap_lines else ""
     content = []
     for frame_bytes in (keyframes or [])[:5]:
         content.append(
@@ -224,8 +231,9 @@ def claude_form_judge(
                 "- 75~89: 전반적으로 좋고 사소한 교정만 필요\n"
                 "- 60~74: 뚜렷이 교정할 문제가 1~2개 있음\n"
                 "- 60 미만: 부상 위험이 있는 명확한 문제\n"
-                "채점은 관대하게 — 애매하면 높은 쪽 점수를 주고, 잘한 축은 아낌없이 90점 이상을 주세요. "
-                "단, 부상 위험이 보이는 축만은 점수를 낮춰 분명히 경고하세요.\n\n"
+                "동작 데이터와 이미지에서 확인되는 근거만으로 채점하고, 근거 없이 점수를 올리거나 내리지 마세요. "
+                "부상 위험이 보이는 축은 점수를 낮춰 분명히 경고하세요.\n"
+                f"{caps_section}\n"
                 "축마다 구체적인 한국어 교정 코멘트를 1~2문장으로 작성하세요. "
                 "코멘트는 '~하세요' 어미로, 무엇을 어떻게 고칠지 신체 부위를 짚어 구체적으로. "
                 "마지막으로 한 줄 총평을 작성하세요. 이모지·마크다운 금지."

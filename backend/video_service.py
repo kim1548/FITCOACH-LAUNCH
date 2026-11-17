@@ -33,6 +33,8 @@ FRAME_SKIP = 4
 YOLO_CONF = 0.5
 PENALTY = 25.0
 MIN_DUR = 1.0
+# 채점 기준의 '뚜렷이 교정할 문제가 있음' 구간(60~74) 상단.
+FLAGGED_AXIS_MAX_SCORE = 74
 
 
 class AnalyzeReq(BaseModel):
@@ -156,7 +158,14 @@ def _sample_keyframes(video_path, n=4, max_side=768):
     return frames
 
 
-def _judge_with_claude(req, result):
+def _score_caps(significant):
+    """센서가 유의미한 오류를 감지한 축의 점수 상한. 같은 오류가 잡힌 영상에 후한 점수가 나가는 것을 막는다.
+    오류가 감지되지 않은 축에는 하한을 두지 않는다. 센서가 못 보는 문제를 Claude 가 잡을 수 있어야 한다."""
+    flagged = {pp.ERROR_CATEGORY_MAP.get(key) for key in significant}
+    return {axis: FLAGGED_AXIS_MAX_SCORE for axis in pp.CATEGORY_ORDER if axis in flagged}
+
+
+def _judge_with_claude(req, result, score_caps):
     """Claude 의 5축 판정. 쓸 수 없거나 실패하면 None → 로컬 판정을 그대로 쓴다."""
     if not claude_ai.is_available():
         return None
@@ -164,6 +173,7 @@ def _judge_with_claude(req, result):
         return claude_ai.claude_form_judge(
             exercise=req.exercise_type,
             angle_summary=_build_angle_summary(result),
+            score_caps=score_caps,
             keyframes=_sample_keyframes(req.video_path),
         )
     except ClaudeError as exc:
@@ -174,8 +184,8 @@ def _judge_with_claude(req, result):
 def _build_angle_summary(result):
     """MediaPipe 분석 결과를 Claude 판정용 텍스트 요약으로 변환.
 
-    규칙 기반 점수는 넣지 않는다(감점 공식이 거칠어 앵커로 부적합) —
-    사실 신호(반복 수·감지 이벤트)만 주고 채점은 Claude 재량 + 프롬프트 루브릭에 맡긴다.
+    규칙 기반 점수는 넣지 않는다(감점 공식이 거칠어 앵커로 부적합). 사실 신호(반복 수·감지
+    이벤트)만 주고, 센서가 오류를 잡은 축에는 _score_caps 로 상한만 건다.
     """
     lines = [
         f"- 반복 횟수: {result.get('rep_count', 0)}회, 분석 프레임: {result.get('analyzed_frames', 0)}",
@@ -247,10 +257,11 @@ def analyze_video_ep(req: AnalyzeReq):
     )
     cat_details = _build_cat_details(cat_scores, result["event_groups"])
 
-    claude_judged = _judge_with_claude(req, result)
+    score_caps = _score_caps(significant)
+    claude_judged = _judge_with_claude(req, result, score_caps)
     if claude_judged:
         cat_scores = {
-            k: float(claude_judged["cat_scores"].get(k, cat_scores.get(k, 0)))
+            k: min(float(claude_judged["cat_scores"].get(k, cat_scores.get(k, 0))), score_caps.get(k, 100.0))
             for k in pp.CATEGORY_ORDER
         }
         cat_details = {
