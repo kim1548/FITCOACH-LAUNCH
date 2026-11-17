@@ -11,6 +11,7 @@ from app.models.exercise_log import WorkoutLog  # noqa: F401  (테이블 자동 
 from app.models.journal_entry import JournalEntry  # noqa: F401  (테이블 자동 생성용)
 from app.models.inbody_log import InBodyLog  # noqa: F401  (테이블 자동 생성용)
 from app.models.formcheck_log import FormCheckLog  # noqa: F401  (테이블 자동 생성용)
+from app.models.form_judgment import FormJudgment  # noqa: F401  (테이블 자동 생성용)
 from app.models.program_state import UserProgramState  # noqa: F401  (테이블 자동 생성용)
 from app.models.community import (  # noqa: F401  (테이블 자동 생성용)
     CommunityPost, CommunityLike, CommunityComment,

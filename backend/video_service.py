@@ -21,10 +21,16 @@ from pydantic import BaseModel
 from PIL import Image, ImageDraw
 
 import pose_pipeline as pp
+from app.database import SessionLocal, engine
+from app.models.form_judgment import FormJudgment
 from app.services import claude_ai
 from app.services.claude_ai import ClaudeError
+from app.services.form_judgments import find_judgment, save_judgment, video_fingerprint
 
 logger = logging.getLogger(__name__)
+
+# 메인 백엔드보다 사이드카가 먼저 떠도 판정 저장 테이블이 있도록 한다.
+FormJudgment.__table__.create(bind=engine, checkfirst=True)
 
 app = FastAPI()
 
@@ -169,16 +175,25 @@ def _judge_with_claude(req, result, score_caps):
     """Claude 의 5축 판정. 쓸 수 없거나 실패하면 None → 로컬 판정을 그대로 쓴다."""
     if not claude_ai.is_available():
         return None
-    try:
-        return claude_ai.claude_form_judge(
-            exercise=req.exercise_type,
-            angle_summary=_build_angle_summary(result),
-            score_caps=score_caps,
-            keyframes=_sample_keyframes(req.video_path),
-        )
-    except ClaudeError as exc:
-        logger.warning("Claude 폼체크 판정 실패, 로컬 판정 사용: %s", exc)
-        return None
+
+    fingerprint = video_fingerprint(req.video_path)
+    with SessionLocal() as db:
+        # 같은 영상을 다시 올렸을 때 점수가 달라지지 않도록 이전 판정을 재사용한다.
+        previous = find_judgment(db, fingerprint, req.exercise_type)
+        if previous:
+            return previous
+        try:
+            judgment = claude_ai.claude_form_judge(
+                exercise=req.exercise_type,
+                angle_summary=_build_angle_summary(result),
+                score_caps=score_caps,
+                keyframes=_sample_keyframes(req.video_path),
+            )
+        except ClaudeError as exc:
+            logger.warning("Claude 폼체크 판정 실패, 로컬 판정 사용: %s", exc)
+            return None
+        save_judgment(db, fingerprint, req.exercise_type, judgment)
+        return judgment
 
 
 def _build_angle_summary(result):
