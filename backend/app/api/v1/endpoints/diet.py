@@ -515,6 +515,7 @@ async def analyze_food(file: UploadFile = File(...), current_user: User = Depend
                 health_items = list(diet_unique_dict.values())
             else:
                 print("두 모델 모두에서 아무 음식/그릇도 찾지 못했습니다.")
+                health_items = []
         # 메인 전체 이미지 경로도 포함해서 리턴 (프론트가 쓸 수 있게 구조화 가능)
         # 2. 한식과 완전히 동일한 '통합 포장 규격'으로 데이터를 감쌉니다.
         response_data = {
