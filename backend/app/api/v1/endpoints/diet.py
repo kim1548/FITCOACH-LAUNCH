@@ -5,6 +5,7 @@ from ultralytics import YOLO
 from PIL import Image, ImageOps
 import pandas as pd
 import io
+import logging
 import os
 import uuid  
 import shutil  # 파일 이동/복사를 위한 모듈 추가
@@ -15,7 +16,10 @@ from app.database import get_db
 from app.api.v1.endpoints.auth import get_current_user
 from app.models.user import User
 from app.models.diet_log import DietLog
+from app.services.claude_ai import ClaudeError, ClaudeUnavailable, claude_food_analyze
 import math
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -302,6 +306,19 @@ def get_default_weight(food_name: str) -> int:
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 
 
+def _recognize_with_claude(jpeg_path: str) -> list:
+    """Claude 로 인식한 음식 목록. 쓸 수 없거나 실패하면 빈 목록 → 로컬 파이프라인이 이어받는다."""
+    with open(jpeg_path, "rb") as f:
+        jpeg_bytes = f.read()
+    try:
+        return claude_food_analyze(jpeg_bytes, media_type="image/jpeg")
+    except ClaudeUnavailable:
+        return []
+    except ClaudeError as exc:
+        logger.warning("Claude 음식 인식 실패, 로컬 모델로 폴백: %s", exc)
+        return []
+
+
 @router.get("/search-nutrition")
 def search_nutrition_api(name: str, current_user: User = Depends(get_current_user)):
     if not name:
@@ -324,10 +341,8 @@ async def analyze_food(file: UploadFile = File(...), current_user: User = Depend
         main_path = os.path.join(UPLOAD_DIR, main_filename)
         original_img.save(main_path, "JPEG")
 
-        # [Claude 우선] 대형 LLM 비전으로 음식 인식 — 실패/키 없음이면 기존 로컬 파이프라인 폴백.
         # 음식명이 식약처 DB에 있으면 DB 영양값을 우선하고, 없으면 Claude 추정값 사용.
-        from app.services.claude_ai import claude_food_analyze
-        claude_items = claude_food_analyze(image_data)
+        claude_items = _recognize_with_claude(main_path)
         if claude_items:
             items = []
             for it in claude_items:

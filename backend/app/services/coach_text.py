@@ -6,7 +6,7 @@ import re
 
 import httpx
 
-from app.services.claude_ai import claude_text
+from app.services.claude_ai import ClaudeError, ClaudeUnavailable, claude_text
 
 logger = logging.getLogger(__name__)
 
@@ -64,9 +64,12 @@ def _generate_with_ollama(prompt: str, max_tokens: int) -> str:
 
 def generate_coach_text(prompt: str, *, max_tokens: int = 300, local_max_tokens: int = 150) -> str:
     """짧은 한국어 코칭 멘트를 만든다. 두 경로 모두 실패하면 CoachTextError."""
-    text = claude_text(prompt, max_tokens=max_tokens)
-    if text:
-        return text
+    try:
+        return claude_text(prompt, max_tokens=max_tokens)
+    except ClaudeUnavailable:
+        pass
+    except ClaudeError as exc:
+        logger.warning("Claude 코칭 멘트 실패, 로컬 모델로 폴백: %s", exc)
     return _generate_with_ollama(prompt, local_max_tokens)
 
 

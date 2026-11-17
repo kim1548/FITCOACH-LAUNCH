@@ -9,6 +9,7 @@ YOLO 크롭 + MediaPipe + 모델/룰 + 이벤트 점수)으로 분석하고,
 import os
 import base64
 import bisect
+import logging
 import warnings
 
 warnings.filterwarnings("ignore")
@@ -20,7 +21,10 @@ from pydantic import BaseModel
 from PIL import Image, ImageDraw
 
 import pose_pipeline as pp
-from app.services.claude_ai import claude_form_judge
+from app.services import claude_ai
+from app.services.claude_ai import ClaudeError
+
+logger = logging.getLogger(__name__)
 
 app = FastAPI()
 
@@ -152,6 +156,21 @@ def _sample_keyframes(video_path, n=4, max_side=768):
     return frames
 
 
+def _judge_with_claude(req, result):
+    """Claude 의 5축 판정. 쓸 수 없거나 실패하면 None → 로컬 판정을 그대로 쓴다."""
+    if not claude_ai.is_available():
+        return None
+    try:
+        return claude_ai.claude_form_judge(
+            exercise=req.exercise_type,
+            angle_summary=_build_angle_summary(result),
+            keyframes=_sample_keyframes(req.video_path),
+        )
+    except ClaudeError as exc:
+        logger.warning("Claude 폼체크 판정 실패, 로컬 판정 사용: %s", exc)
+        return None
+
+
 def _build_angle_summary(result):
     """MediaPipe 분석 결과를 Claude 판정용 텍스트 요약으로 변환.
 
@@ -228,12 +247,7 @@ def analyze_video_ep(req: AnalyzeReq):
     )
     cat_details = _build_cat_details(cat_scores, result["event_groups"])
 
-    # [Claude 판정] 대형 LLM로 5축 점수·코멘트·총평 업그레이드 — 실패/키 없음이면 위 로컬 판정 그대로
-    claude_judged = claude_form_judge(
-        exercise=req.exercise_type,
-        angle_summary=_build_angle_summary(result),
-        keyframes=_sample_keyframes(req.video_path),
-    )
+    claude_judged = _judge_with_claude(req, result)
     if claude_judged:
         cat_scores = {
             k: float(claude_judged["cat_scores"].get(k, cat_scores.get(k, 0)))
