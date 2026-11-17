@@ -2,41 +2,21 @@
 영양제 추천 이유 AI 코멘트 생성 서비스.
 
 추천 결과 1건(SupplementRecommendation)을 받아 "왜 이 영양제인지" 짧은 한국어
-코멘트를 만들어 ai_comment 컬럼에 캐시한다. inbody_ai 와 동일 구조(_call_gemma,
-단일 진입점, SessionLocal). 다른 점은 프롬프트 톤 — 추천 목적이라 '정보 제공 +
+코멘트를 만들어 ai_comment 컬럼에 캐시한다. inbody_ai 와 동일 구조(단일 진입점,
+SessionLocal). 다른 점은 프롬프트 톤 — 추천 목적이라 '정보 제공 +
 전문가 상담 권유'로 작성(의료행위 단정 금지).
 
 외부 진입점: generate_and_save_reco_comment(reco_id)
 """
 
-import re
 from datetime import datetime
 from typing import Optional
-
-import httpx
 
 from app.database import SessionLocal
 from app.models.user import User
 from app.models.supplement import Supplement
 from app.models.supplement_user import SupplementRecommendation
-
-# inbody_ai 와 동일한 이모지 제거 정규식
-_EMOJI = re.compile(
-    "["
-    "\U0001F300-\U0001FAFF"
-    "\U00002600-\U000027BF"
-    "\U0001F1E6-\U0001F1FF"
-    "\U0000FE00-\U0000FE0F"
-    "\U00002190-\U000021FF"
-    "\U00002B00-\U00002BFF"
-    "]+",
-    flags=re.UNICODE,
-)
-
-OLLAMA_URL = "http://localhost:11434/api/generate"
-OLLAMA_MODEL = "gemma3:4b"
-
-from app.services.claude_ai import claude_text
+from app.services.coach_text import generate_coach_text
 
 
 def _build_prompt(user: User, supp: Supplement, covered: list) -> str:
@@ -66,35 +46,6 @@ def _build_prompt(user: User, supp: Supplement, covered: list) -> str:
     )
 
 
-def _call_gemma(prompt: str) -> Optional[str]:
-    """Ollama 로컬 서버 호출. 실패는 None — 호출자가 조용히 넘어갈 수 있게."""
-    try:
-        response = httpx.post(
-            OLLAMA_URL,
-            json={
-                "model": OLLAMA_MODEL,
-                "prompt": prompt,
-                "stream": False,
-                "keep_alive": "10m",
-                "options": {
-                    "temperature": 0.7,
-                    "num_predict": 150,
-                    "stop": ["\n\n"],
-                },
-            },
-            timeout=90.0,
-        )
-        response.raise_for_status()
-        raw = (response.json().get("response") or "").strip()
-        raw = raw.replace("**", "").replace("*", "")
-        raw = _EMOJI.sub("", raw)
-        raw = re.sub(r"\s{2,}", " ", raw).strip(' "\'')
-        return raw or None
-    except Exception as exc:
-        print(f"[supplement_ai] Gemma 호출 실패: {exc}")
-        return None
-
-
 def generate_and_save_reco_comment(reco_id: int) -> Optional[str]:
     """BackgroundTasks / 수동 재생성 공용 단일 진입점."""
     db = SessionLocal()
@@ -110,11 +61,8 @@ def generate_and_save_reco_comment(reco_id: int) -> Optional[str]:
             return None
 
         covered = (reco.reason_json or {}).get("covered", []) if reco.reason_json else []
-        # Claude 우선, 실패 시 로컬 Ollama 폴백
-        _prompt = _build_prompt(user, supp, covered)
-        comment = claude_text(_prompt, max_tokens=300) or _call_gemma(_prompt)
-        if comment is None:
-            return None
+        prompt = _build_prompt(user, supp, covered)
+        comment = generate_coach_text(prompt, max_tokens=300, local_max_tokens=150)
 
         reco.ai_comment = comment
         reco.ai_generated_at = datetime.now()

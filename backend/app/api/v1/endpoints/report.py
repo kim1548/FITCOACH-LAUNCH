@@ -113,8 +113,6 @@ def weekly(db: Session = Depends(get_db), current_user: User = Depends(get_curre
 def weekly_ai(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     stats = _aggregate(db, current_user.id)
     summary = generate_weekly_summary(stats, getattr(current_user, "goal", "") or "")
-    if summary is None:
-        raise HTTPException(status_code=503, detail="AI 총평 생성에 실패했습니다. (Ollama 서버가 응답하지 않습니다.)")
     return {"summary": summary, **stats}
 
 

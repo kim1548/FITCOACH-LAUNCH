@@ -25,6 +25,7 @@ from app.models.supplement_user import (
 )
 from app.api.v1.endpoints.auth import get_current_user
 from app.services import supplement_engine as engine
+from app.services.coach_text import best_effort
 from app.services.supplement_ai import generate_and_save_reco_comment
 from app.services.supplement_rules import (
     NUTRIENT_NAMES, CORE_NUTRIENTS, CONCERN_OPTIONS, NUTRIENT_BEST_SLOT,
@@ -140,9 +141,8 @@ def recommend(
     """휴리스틱 엔진으로 추천 산출 → 캐시 저장. 추천 이유(AI)는 비동기로 채운다."""
     payload = engine.compute_payload(db, current_user, top_n=12)
     engine.persist(db, current_user, payload["recommendations"])
-    # 각 추천에 Gemma 코멘트를 비동기 요청 (Ollama 없어도 본 응답은 정상)
     for r in payload["recommendations"]:
-        background_tasks.add_task(generate_and_save_reco_comment, r["recommendation_id"])
+        background_tasks.add_task(best_effort, generate_and_save_reco_comment, r["recommendation_id"])
     return payload
 
 
@@ -219,13 +219,7 @@ def regenerate_comment(
     ).first()
     if reco is None:
         raise HTTPException(status_code=404, detail="해당 추천을 찾을 수 없습니다.")
-    comment = generate_and_save_reco_comment(reco.id)
-    if comment is None:
-        raise HTTPException(
-            status_code=503,
-            detail="AI 코멘트 생성에 실패했습니다. (Ollama 서버가 응답하지 않습니다.)",
-        )
-    return {"ai_comment": comment}
+    return {"ai_comment": generate_and_save_reco_comment(reco.id)}
 
 
 # ── 내 영양제 (담기 + 시간대 조합 + 매일 체크) ────────────────
